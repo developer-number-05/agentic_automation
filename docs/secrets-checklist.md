@@ -28,18 +28,54 @@ This checklist separates **server-side secrets** (never commit to Git, never bun
 | `GOOGLE_SHEET_ID` | Optional | Target Google Spreadsheet ID for `sheet_sync.py` | Defaults to `1_60gsphSLs1xOjugBoRYtKpaCNkHPFTFcz-a-o-ouIQ` |
 
 ### Supabase Edge Functions (`supabase/functions/`)
-Set via **Supabase Dashboard → Edge Functions → Secrets** or `supabase secrets set`:
+
+Set secrets on project `personal-os` (`yfvcnqcyjtqidrebmcyg`) via the Supabase Dashboard (**Edge Functions → Secrets**) or CLI:
 
 | Secret Name | Used By | Purpose | Notes |
 | :--- | :--- | :--- | :--- |
-| `SUPABASE_URL` | `send-email`, `notify-morning` | Supabase project URL | Usually auto-injected by Supabase runtime |
-| `SUPABASE_SERVICE_ROLE_KEY` | `send-email`, `notify-morning` | Privileged read/write of drafts, tokens, and send logs | **CRITICAL**: server-side only |
-| `EMAIL_API_KEY` | `send-email` | Transactional email API key (e.g., Resend) | Server-side only; zero client access |
-| `EMAIL_FROM_ADDRESS` | `send-email` | Verified sender address (e.g., `you@yourdomain.com`) | Must match verified domain in provider |
-| `EMAIL_REPLY_TO` | `send-email` | Optional Reply-To email address | Optional |
+| `SUPABASE_URL` | `send-email`, `notify-morning` | Supabase project URL | Auto-provided by Supabase Edge runtime |
+| `SUPABASE_SERVICE_ROLE_KEY` | `send-email`, `notify-morning` | Privileged read/write of drafts, tokens, and send logs | Auto-provided by Supabase Edge runtime; **never** in Flutter |
+| `OWNER_USER_ID` | `send-email` | Your single owner `auth.users.id` UUID | Must also exist in `public.app_admins` |
+| `EMAIL_PROVIDER` | `send-email` | Active sender backend | `gmail` or `resend` |
+| `GMAIL_CLIENT_ID` | `send-email` (`gmail`) | Google OAuth2 client ID | Required when `EMAIL_PROVIDER=gmail` |
+| `GMAIL_CLIENT_SECRET` | `send-email` (`gmail`) | Google OAuth2 client secret | Required when `EMAIL_PROVIDER=gmail` |
+| `GMAIL_REFRESH_TOKEN` | `send-email` (`gmail`) | Google OAuth2 refresh token (`gmail.send` scope) | Required when `EMAIL_PROVIDER=gmail` |
+| `GMAIL_SENDER_EMAIL` | `send-email` (`gmail`) | Verified sender address (e.g., `sjai5803@gmail.com`) | Required when `EMAIL_PROVIDER=gmail` |
+| `RESEND_API_KEY` | `send-email` (`resend`) | Resend API key | Required when `EMAIL_PROVIDER=resend` |
+| `RESEND_FROM_EMAIL` | `send-email` (`resend`) | Verified Resend sender address | Required when `EMAIL_PROVIDER=resend` |
 | `FCM_PROJECT_ID` | `notify-morning` | Firebase project ID for FCM HTTP v1 API | Matches Firebase console project |
 | `FCM_SERVICE_ACCOUNT_JSON` | `notify-morning` | Firebase Admin / Messaging service account JSON | **CRITICAL**: never commit or put in `app/` |
 | `CRON_SHARED_SECRET` | `notify-morning` | Shared secret header to verify scheduled invocations | Generate a long random string |
+
+#### `supabase secrets set` Template (Gmail example)
+
+```bash
+supabase secrets set \
+  --project-ref yfvcnqcyjtqidrebmcyg \
+  OWNER_USER_ID="<YOUR_AUTH_USER_UUID>" \
+  EMAIL_PROVIDER="gmail" \
+  GMAIL_CLIENT_ID="<GOOGLE_OAUTH_CLIENT_ID>" \
+  GMAIL_CLIENT_SECRET="<GOOGLE_OAUTH_CLIENT_SECRET>" \
+  GMAIL_REFRESH_TOKEN="<GOOGLE_OAUTH_REFRESH_TOKEN>" \
+  GMAIL_SENDER_EMAIL="sjai5803@gmail.com"
+```
+
+#### `supabase secrets set` Template (Resend alternative)
+
+```bash
+supabase secrets set \
+  --project-ref yfvcnqcyjtqidrebmcyg \
+  OWNER_USER_ID="<YOUR_AUTH_USER_UUID>" \
+  EMAIL_PROVIDER="resend" \
+  RESEND_API_KEY="<RESEND_API_KEY>" \
+  RESEND_FROM_EMAIL="you@yourdomain.com"
+```
+
+#### Deploy Command (run only when ready)
+
+```bash
+supabase functions deploy send-email --project-ref yfvcnqcyjtqidrebmcyg
+```
 
 ### Local Development Only
 | Variable Name | Purpose | Notes |
@@ -66,5 +102,5 @@ Pass to Flutter via `--dart-define` / `--dart-define-from-file` (do **not** comm
 - [ ] `.env`, service account JSON keys, `google-services.json`, and `GoogleService-Info.plist` are ignored by `.gitignore`.
 - [ ] No real secret appears in `.env.example`, `.github/workflows/`, `app/`, `docs/`, or commit history.
 - [ ] RLS is enabled on all Supabase tables before deploying the Flutter app.
-- [ ] `send-email` verifies both caller auth and explicit approval state before sending.
+- [ ] `send-email` verifies both caller auth (`OWNER_USER_ID` + `app_admins`) and atomic `ready -> sending` lock before sending.
 - [ ] Rotate any key immediately if accidentally logged or committed.
