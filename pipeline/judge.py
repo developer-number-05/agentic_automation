@@ -403,12 +403,25 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="Write pipeline/out/judge_dry_run.json without touching Supabase.",
     )
+    parser.add_argument(
+        "--skip-llm",
+        action="store_true",
+        help="Skip LLM calls and exit cleanly (writes [] in --dry-run mode).",
+    )
     return parser.parse_args(argv)
 
 
 def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
     run_date = run_date_ist()
+
+    if args.skip_llm:
+        if args.dry_run:
+            out_path = write_json(OUT_DIR / "judge_dry_run.json", [])
+            logger.info("Judge skipped (--skip-llm); wrote empty dry-run output -> %s", out_path)
+        else:
+            logger.info("Judge skipped (--skip-llm); no LLM calls or database writes performed.")
+        return
 
     client: Any = None
     existing_ideas: list[dict[str, Any]] = []

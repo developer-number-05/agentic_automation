@@ -1,0 +1,154 @@
+name: Overnight Scout Pipeline
+
+on:
+  schedule:
+    # 19:00 UTC daily = 00:30 IST (Asia/Kolkata, UTC+05:30)
+    - cron: "0 19 * * *"
+  workflow_dispatch:
+    inputs:
+      hours:
+        description: "Incremental lookback window in hours (used when backfill_days is 0)"
+        type: string
+        required: false
+        default: "48"
+      backfill_days:
+        description: "Optional backfill window in days (> 0 overrides hours)"
+        type: string
+        required: false
+        default: "0"
+      dry_run:
+        description: "Run without writing to Supabase or Google Sheets"
+        type: boolean
+        required: false
+        default: false
+      skip_llm:
+        description: "Skip LLM calls in judge.py and planner.py"
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: overnight-scout
+  cancel-in-progress: false
+
+jobs:
+  scout:
+    name: Hunter → Judge → Planner → Sheet Sync
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      LLM_PROVIDER: ${{ secrets.LLM_PROVIDER }}
+      LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+      LLM_MODEL: ${{ secrets.LLM_MODEL }}
+      GOOGLE_SHEETS_CREDENTIALS_JSON: ${{ secrets.GOOGLE_SHEETS_CREDENTIALS_JSON }}
+      GOOGLE_SHEET_ID: ${{ secrets.GOOGLE_SHEET_ID }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: pipeline/requirements.txt
+
+      - name: Install dependencies
+        run: python -m pip install -r pipeline/requirements.txt
+
+      - name: Run pipeline unit tests
+        run: pytest pipeline/tests/ -v
+
+      - name: Run Hunter
+        env:
+          INPUT_HOURS: ${{ inputs.hours }}
+          INPUT_BACKFILL_DAYS: ${{ inputs.backfill_days }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          hours="${INPUT_HOURS:-48}"
+          backfill_days="${INPUT_BACKFILL_DAYS:-0}"
+
+          if ! [[ "$hours" =~ ^[0-9]+$ ]] || [ "$hours" -le 0 ]; then
+            echo "Invalid hours input: must be a positive integer." >&2
+            exit 1
+          fi
+          if ! [[ "$backfill_days" =~ ^[0-9]+$ ]]; then
+            echo "Invalid backfill_days input: must be a non-negative integer." >&2
+            exit 1
+          fi
+
+          args=()
+          if [ "$backfill_days" -gt 0 ]; then
+            args+=(--backfill-days "$backfill_days")
+          else
+            args+=(--hours "$hours")
+          fi
+
+          if [ "${INPUT_DRY_RUN:-false}" = "true" ]; then
+            args+=(--dry-run)
+          fi
+
+          python pipeline/hunter.py "${args[@]}"
+
+      - name: Run Judge
+        env:
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          INPUT_SKIP_LLM: ${{ inputs.skip_llm }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [ "${INPUT_DRY_RUN:-false}" = "true" ]; then
+            args+=(--input pipeline/out/hunter_dry_run.json --dry-run)
+          fi
+          if [ "${INPUT_SKIP_LLM:-false}" = "true" ]; then
+            args+=(--skip-llm)
+          fi
+          python pipeline/judge.py "${args[@]}"
+
+      - name: Run Planner
+        env:
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          INPUT_SKIP_LLM: ${{ inputs.skip_llm }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [ "${INPUT_DRY_RUN:-false}" = "true" ]; then
+            args+=(
+              --ideas-input pipeline/out/judge_dry_run.json
+              --hiring-input pipeline/out/hunter_dry_run.json
+              --meta-input pipeline/out/hunter_meta.json
+              --dry-run
+            )
+          fi
+          if [ "${INPUT_SKIP_LLM:-false}" = "true" ]; then
+            args+=(--skip-llm)
+          fi
+          python pipeline/planner.py "${args[@]}"
+
+      - name: Run Sheet Sync (optional)
+        env:
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [ "${INPUT_DRY_RUN:-false}" = "true" ]; then
+            args+=(--dry-run)
+          fi
+          python pipeline/sheet_sync.py "${args[@]}"
+
+      - name: Upload pipeline/out artifacts (dry-run or failure)
+        if: failure() || inputs.dry_run == true
+        uses: actions/upload-artifact@v4
+        with:
+          name: scout-pipeline-out-${{ github.run_id }}
+          path: pipeline/out/
+          retention-days: 7
+          if-no-files-found: ignore

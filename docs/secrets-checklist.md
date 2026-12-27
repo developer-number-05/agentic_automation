@@ -8,17 +8,24 @@ This checklist separates **server-side secrets** (never commit to Git, never bun
 
 ## 1. Server-Side Secrets (Private — Never Expose to Client)
 
-### GitHub Actions (`.github/workflows/` → `pipeline/`)
-Set under **GitHub Repo → Settings → Secrets and variables → Actions**:
+### GitHub Actions (`.github/workflows/overnight-scout.yml` → `pipeline/`)
 
-| Secret Name | Purpose | Notes |
-| :--- | :--- | :--- |
-| `SUPABASE_URL` | Target Supabase project URL | Shared config value; safe as secret or repo variable |
-| `SUPABASE_SERVICE_ROLE_KEY` | Writes overnight runs, signals, and drafts bypassing RLS | **CRITICAL**: server-side only |
-| `LLM_API_KEY` | LLM provider API key for `judge.py` and `planner.py` | e.g., Gemini, OpenAI, or Anthropic key |
-| `GOOGLE_SHEET_ID` | Target spreadsheet ID for `sheet_sync.py` | Optional if Sheet sync is disabled |
-| `GOOGLE_SERVICE_ACCOUNT_JSON` | Full JSON credentials for Google Sheets API | Optional; **never** commit the `.json` key file |
-| `HUNTER_USER_AGENT` | Polite identifying `User-Agent` string for HTTP fetches | Optional (e.g., `StartupClientScout/0.1 (+contact@example.com)`) |
+**How to add them step-by-step:**
+1. Open [Actions secrets and variables](https://github.com/developer-number-05/agentic_automation/settings/secrets/actions).
+2. Click **New repository secret**.
+3. Paste the exact **Secret Name** below (case-sensitive) and its value, then click **Add secret**.
+4. Repeat for each required secret (optional secrets can be skipped — `sheet_sync.py` exits `0` cleanly when `GOOGLE_SHEETS_CREDENTIALS_JSON` is unset).
+5. To verify without writing to Supabase, open the **Actions** tab → **Overnight Scout Pipeline** → **Run workflow** with `dry_run: true` and `skip_llm: true`.
+
+| Secret Name | Required? | Purpose | Notes |
+| :--- | :--- | :--- | :--- |
+| `SUPABASE_URL` | Required (live runs) | Target Supabase project URL (`personal-os`: `https://yfvcnqcyjtqidrebmcyg.supabase.co`) | Do **not** use the `perspective` project URL |
+| `SUPABASE_SERVICE_ROLE_KEY` | Required (live runs) | Writes `raw_items`, `ideas`, `outreach_emails`, `daily_summaries` bypassing RLS | **CRITICAL**: server-side only, never in Flutter |
+| `LLM_PROVIDER` | Required (LLM runs) | Provider name for `call_llm_json()` | One of: `gemini`, `openai`, `openrouter` |
+| `LLM_API_KEY` | Required (LLM runs) | API key for the chosen LLM provider | Never commit or put in `app/` |
+| `LLM_MODEL` | Optional | Overrides the default model for `LLM_PROVIDER` | Defaults: `gemini-2.0-flash`, `gpt-4o-mini`, `google/gemini-2.0-flash-001` |
+| `GOOGLE_SHEETS_CREDENTIALS_JSON` | Optional | Full Google service account JSON for `sheet_sync.py` | If unset, `sheet_sync.py` skips cleanly with exit `0` |
+| `GOOGLE_SHEET_ID` | Optional | Target Google Spreadsheet ID for `sheet_sync.py` | Defaults to `1_60gsphSLs1xOjugBoRYtKpaCNkHPFTFcz-a-o-ouIQ` |
 
 ### Supabase Edge Functions (`supabase/functions/`)
 Set via **Supabase Dashboard → Edge Functions → Secrets** or `supabase secrets set`:
@@ -37,7 +44,7 @@ Set via **Supabase Dashboard → Edge Functions → Secrets** or `supabase secre
 ### Local Development Only
 | Variable Name | Purpose | Notes |
 | :--- | :--- | :--- |
-| `GOOGLE_APPLICATION_CREDENTIALS` | Path to local Google service account JSON file | Keep outside the repo or ensure it matches `.gitignore` |
+| `HUNTER_USER_AGENT` | Optional polite `User-Agent` header for HTTP fetches | Defaults to `StartupClientScout/0.1 (polite public research fetcher)` |
 | `LOG_LEVEL` | Pipeline logging verbosity (`INFO`, `DEBUG`) | Defaults to `INFO` |
 
 ---
@@ -57,7 +64,7 @@ Pass to Flutter via `--dart-define` / `--dart-define-from-file` (do **not** comm
 
 ## Pre-Flight Security Checks
 - [ ] `.env`, service account JSON keys, `google-services.json`, and `GoogleService-Info.plist` are ignored by `.gitignore`.
-- [ ] No real secret appears in `.env.example`, `app/`, `docs/`, or commit history.
+- [ ] No real secret appears in `.env.example`, `.github/workflows/`, `app/`, `docs/`, or commit history.
 - [ ] RLS is enabled on all Supabase tables before deploying the Flutter app.
 - [ ] `send-email` verifies both caller auth and explicit approval state before sending.
 - [ ] Rotate any key immediately if accidentally logged or committed.

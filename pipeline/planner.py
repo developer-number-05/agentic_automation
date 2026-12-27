@@ -553,6 +553,10 @@ def main(argv: list[str] | None = None) -> None:
         return
 
     # Live Supabase run
+    if args.skip_llm:
+        logger.info("Planner skipped (--skip-llm); no LLM calls performed.")
+        return
+
     client = get_supabase_client()
 
     # Part A: Build plans for up to top 3 passing ideas missing plan_14_day
