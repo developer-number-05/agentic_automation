@@ -1,14 +1,38 @@
-# Morning Inbox App (Flutter)
+# Morning Scout (Flutter Inbox App)
 
-Placeholder for the **Startup & Client Scout** Flutter mobile application.
+Dark Material 3 mobile inbox for **Startup & Client Scout** (`package: scout_inbox`).
 
-## Planned Features
-- Morning Inbox feed of overnight summaries and scored startup/client ideas
-- Source verification view showing real quotes and original URLs
-- Push notification intake via Firebase Cloud Messaging (FCM)
-- **1-tap approved outreach**: review draft emails and explicitly trigger the `send-email` Supabase Edge Function (zero auto-sending)
+- **3 tabs only**: `Summary` · `Ideas` · `Emails`
+- **Zero bloat**: no bot toggles, no Run Now triggers, no GitHub tokens, no auto-sending
+- **Strict key separation**: public client keys only (`SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`), protected by Supabase RLS
 
-## Client Configuration
-The Flutter app will only receive **public client keys** (`SUPABASE_URL`, `SUPABASE_ANON_KEY`) protected by Row-Level Security (RLS). Never place `SUPABASE_SERVICE_ROLE_KEY`, LLM keys, email API keys, or Firebase service account JSON files in this directory.
+## Run
 
-See [`docs/secrets-checklist.md`](../docs/secrets-checklist.md) for details.
+Pass your **public** Supabase client config via `--dart-define` (never commit keys):
+
+```bash
+cd app
+flutter pub get
+flutter run \
+  --dart-define=SUPABASE_URL=https://yfvcnqcyjtqidrebmcyg.supabase.co \
+  --dart-define=SUPABASE_PUBLISHABLE_KEY=<YOUR_SUPABASE_PUBLISHABLE_ANON_KEY>
+```
+
+> Do **not** pass `SUPABASE_SERVICE_ROLE_KEY`, LLM API keys, Gmail/Resend secrets, or Firebase service account JSON to Flutter.
+
+## Firebase Push Notifications (Optional until configured)
+
+Firebase initializes inside a `try/catch`, so Login, Summary, Ideas, and Emails work right away without crashing.
+
+When ready to enable morning FCM push notifications:
+1. Place `google-services.json` (gitignored) at `app/android/app/google-services.json`.
+2. For iOS, place `GoogleService-Info.plist` (gitignored) at `app/ios/Runner/GoogleService-Info.plist`.
+3. See [`docs/secrets-checklist.md`](../docs/secrets-checklist.md) for the matching `notify-morning` Edge Function and Database Webhook setup.
+
+## Verify
+
+```bash
+cd app
+flutter analyze
+flutter test
+```
