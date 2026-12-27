@@ -1,0 +1,70 @@
+# Environment variables & secrets
+.env
+.env.*
+!.env.example
+
+# Firebase client configs & service account keys
+google-services.json
+GoogleService-Info.plist
+firebase-service-account*.json
+service-account*.json
+*service_account*.json
+*credentials*.json
+*.pem
+*.key
+
+# Pipeline outputs & Python
+pipeline/out/
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+.coverage
+htmlcov/
+
+# Flutter / Dart
+app/.dart_tool/
+app/.flutter-plugins
+app/.flutter-plugins-dependencies
+app/.packages
+app/build/
+app/.pub-cache/
+app/.pub/
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+*.iml
+app/ios/Pods/
+app/ios/.symlinks/
+app/android/.gradle/
+app/android/local.properties
+app/android/key.properties
+*.jks
+*.keystore
+
+# Deno / Node / Supabase local
+node_modules/
+.deno/
+deno.lock.local
+supabase/.temp/
+supabase/.branches/
+supabase/.env*
+npm-debug.log*
+yarn-error.log*
+
+# OS & Editors
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.swp
+*.swo
