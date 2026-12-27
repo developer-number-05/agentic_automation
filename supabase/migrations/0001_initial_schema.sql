@@ -161,7 +161,7 @@ as $$
   );
 $$;
 
-revoke all on function public.is_app_admin() from public;
+revoke all on function public.is_app_admin() from public, anon;
 grant execute on function public.is_app_admin() to authenticated;
 
 -- ---------------------------------------------------------------------------
@@ -170,6 +170,7 @@ grant execute on function public.is_app_admin() to authenticated;
 create or replace function public.set_device_tokens_updated_at()
 returns trigger
 language plpgsql
+set search_path = public, pg_temp
 as $$
 begin
   new.updated_at := now();
@@ -186,6 +187,7 @@ create trigger trg_device_tokens_updated_at
 create or replace function public.guard_ideas_client_update()
 returns trigger
 language plpgsql
+set search_path = public, pg_temp
 as $$
 begin
   if current_user in ('authenticated', 'anon') then
@@ -230,6 +232,7 @@ create trigger trg_guard_ideas_client_update
 create or replace function public.guard_outreach_emails_client_update()
 returns trigger
 language plpgsql
+set search_path = public, pg_temp
 as $$
 begin
   if current_user in ('authenticated', 'anon') then
