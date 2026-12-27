@@ -43,11 +43,10 @@ Set secrets on project `personal-os` (`yfvcnqcyjtqidrebmcyg`) via the Supabase D
 | `GMAIL_SENDER_EMAIL` | `send-email` (`gmail`) | Verified sender address (e.g., `sjai5803@gmail.com`) | Required when `EMAIL_PROVIDER=gmail` |
 | `RESEND_API_KEY` | `send-email` (`resend`) | Resend API key | Required when `EMAIL_PROVIDER=resend` |
 | `RESEND_FROM_EMAIL` | `send-email` (`resend`) | Verified Resend sender address | Required when `EMAIL_PROVIDER=resend` |
-| `FCM_PROJECT_ID` | `notify-morning` | Firebase project ID for FCM HTTP v1 API | Matches Firebase console project |
-| `FCM_SERVICE_ACCOUNT_JSON` | `notify-morning` | Firebase Admin / Messaging service account JSON | **CRITICAL**: never commit or put in `app/` |
-| `CRON_SHARED_SECRET` | `notify-morning` | Shared secret header to verify scheduled invocations | Generate a long random string |
+| `NOTIFY_WEBHOOK_SECRET` | `notify-morning` | Random shared secret checked via constant-time `x-webhook-secret` header | Generate with e.g. `openssl rand -hex 32` |
+| `FCM_SERVICE_ACCOUNT_JSON` | `notify-morning` | Full Firebase Service Account JSON (`project_id`, `client_email`, `private_key`) | **CRITICAL**: never commit or put in `app/` |
 
-#### `supabase secrets set` Template (Gmail example)
+#### `supabase secrets set` — `send-email` (Gmail example)
 
 ```bash
 supabase secrets set \
@@ -60,7 +59,7 @@ supabase secrets set \
   GMAIL_SENDER_EMAIL="sjai5803@gmail.com"
 ```
 
-#### `supabase secrets set` Template (Resend alternative)
+#### `supabase secrets set` — `send-email` (Resend alternative)
 
 ```bash
 supabase secrets set \
@@ -71,11 +70,68 @@ supabase secrets set \
   RESEND_FROM_EMAIL="you@yourdomain.com"
 ```
 
-#### Deploy Command (run only when ready)
+#### Firebase Setup (Free Spark Plan) for `notify-morning`
+
+1. Go to [Firebase Console](https://console.firebase.google.com/) and create a free project (e.g., `scout-inbox-notify`).
+2. **Register mobile apps** under **Project Settings → General**:
+   - **Android**: add package name (e.g., `com.scout.morning_inbox`), download `google-services.json`, place locally at `app/android/app/google-services.json` (**gitignored**).
+   - **iOS**: add bundle ID, download `GoogleService-Info.plist`, place locally at `app/ios/Runner/GoogleService-Info.plist` (**gitignored**).
+3. **Generate a Service Account JSON** (for FCM HTTP v1 — **never** use deprecated legacy server keys):
+   - Open **Project Settings → Service accounts → Generate new private key**.
+   - Store the downloaded JSON **outside** the repository (or match `*service_account*.json` in `.gitignore`).
+4. Verify **Cloud Messaging API (V1)** is enabled under **Project Settings → Cloud Messaging**.
+
+#### `supabase secrets set` — `notify-morning`
 
 ```bash
-supabase functions deploy send-email --project-ref yfvcnqcyjtqidrebmcyg
+supabase secrets set \
+  --project-ref yfvcnqcyjtqidrebmcyg \
+  NOTIFY_WEBHOOK_SECRET="<LONG_RANDOM_HEX_SECRET>" \
+  FCM_SERVICE_ACCOUNT_JSON='{"type":"service_account","project_id":"...","client_email":"...","private_key":"-----BEGIN PRIVATE KEY-----\\n...\\n-----END PRIVATE KEY-----\\n"}'
 ```
+
+#### Deploy Commands (run only when ready)
+
+```bash
+# 1. send-email (JWT verification ON — requires owner Supabase Auth session)
+supabase functions deploy send-email --project-ref yfvcnqcyjtqidrebmcyg
+
+# 2. notify-morning (--no-verify-jwt because Supabase DB Webhooks don't send a user JWT;
+#    protected instead by constant-time `x-webhook-secret` verification inside the function)
+supabase functions deploy notify-morning --no-verify-jwt --project-ref yfvcnqcyjtqidrebmcyg
+```
+
+#### Supabase Database Webhook Config (`notify-morning`)
+
+1. Open **Supabase Dashboard → Database → Webhooks → Create a new hook**.
+2. **Name**: `notify_morning_on_summary_insert`
+3. **Table**: `public.daily_summaries`
+4. **Events**: check **`INSERT`** only
+5. **Type**: `Supabase Edge Functions` (or HTTP `POST` to `https://yfvcnqcyjtqidrebmcyg.supabase.co/functions/v1/notify-morning`)
+6. **HTTP Headers**:
+   - `Content-Type`: `application/json`
+   - `x-webhook-secret`: `<same value as NOTIFY_WEBHOOK_SECRET>`
+
+#### Smoke Test (`curl`, placeholder secret)
+
+```bash
+curl -X POST "https://yfvcnqcyjtqidrebmcyg.supabase.co/functions/v1/notify-morning" \
+  -H "Content-Type: application/json" \
+  -H "x-webhook-secret: <YOUR_NOTIFY_WEBHOOK_SECRET>" \
+  -d '{
+    "type": "INSERT",
+    "table": "daily_summaries",
+    "record": {
+      "run_date": "2026-12-28",
+      "pass_count": 2,
+      "emails_ready_count": 3,
+      "rising_count": 1
+    }
+  }'
+```
+
+Expected response when no device tokens exist yet:
+`{"ok":true,"sent":0,"pruned":0,"message":"no registered devices"}`
 
 ### Local Development Only
 | Variable Name | Purpose | Notes |
@@ -103,4 +159,5 @@ Pass to Flutter via `--dart-define` / `--dart-define-from-file` (do **not** comm
 - [ ] No real secret appears in `.env.example`, `.github/workflows/`, `app/`, `docs/`, or commit history.
 - [ ] RLS is enabled on all Supabase tables before deploying the Flutter app.
 - [ ] `send-email` verifies both caller auth (`OWNER_USER_ID` + `app_admins`) and atomic `ready -> sending` lock before sending.
+- [ ] `notify-morning` enforces constant-time `x-webhook-secret` verification.
 - [ ] Rotate any key immediately if accidentally logged or committed.
