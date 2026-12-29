@@ -14,6 +14,7 @@ import json
 import logging
 import os
 import re
+import time
 from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
 from pathlib import Path
@@ -233,6 +234,71 @@ def _extract_json_object(text: str) -> Any:
     return json.loads(cleaned)
 
 
+_RETRYABLE_STATUS_CODES = {429, 500, 502, 503, 504}
+_LLM_RETRY_DELAYS = (5, 15)
+
+
+def _post_with_retry(
+    endpoint: str,
+    *,
+    timeout: int,
+    max_attempts: int = 3,
+    retry_delays: tuple[int, ...] = _LLM_RETRY_DELAYS,
+    logger: logging.Logger | None = None,
+    **kwargs: Any,
+) -> Any:
+    """POST to an LLM endpoint with retry/backoff on timeouts, connection drops, and 429/5xx.
+
+    Never logs query params, headers, or API keys.
+    """
+    import requests
+
+    log = logger or get_logger("common.llm")
+    req_timeout = (15, timeout)
+
+    for attempt in range(1, max_attempts + 1):
+        try:
+            resp = requests.post(endpoint, timeout=req_timeout, **kwargs)
+        except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as exc:
+            if attempt >= max_attempts:
+                raise RuntimeError(
+                    f"LLM request failed after {max_attempts} attempts ({type(exc).__name__})"
+                ) from None
+            delay = retry_delays[min(attempt - 1, len(retry_delays) - 1)]
+            log.warning(
+                "LLM request transient error (%s) on attempt %d/%d; retrying in %ds.",
+                type(exc).__name__,
+                attempt,
+                max_attempts,
+                delay,
+            )
+            time.sleep(delay)
+            continue
+
+        if resp.status_code in _RETRYABLE_STATUS_CODES:
+            if attempt >= max_attempts:
+                raise RuntimeError(
+                    f"LLM endpoint returned HTTP {resp.status_code} after {max_attempts} attempts"
+                )
+            delay = retry_delays[min(attempt - 1, len(retry_delays) - 1)]
+            log.warning(
+                "LLM endpoint returned HTTP %d on attempt %d/%d; retrying in %ds.",
+                resp.status_code,
+                attempt,
+                max_attempts,
+                delay,
+            )
+            time.sleep(delay)
+            continue
+
+        if resp.status_code >= 400:
+            raise RuntimeError(f"LLM endpoint returned HTTP {resp.status_code}")
+
+        return resp
+
+    raise RuntimeError(f"LLM request failed after {max_attempts} attempts")
+
+
 def call_llm_json(
     system_prompt: str,
     user_prompt: str,
@@ -240,14 +306,13 @@ def call_llm_json(
     provider: str | None = None,
     model: str | None = None,
     temperature: float = 0.2,
-    timeout: int = 90,
+    timeout: int = 180,
+    max_attempts: int = 3,
 ) -> Any:
     """Call the configured LLM provider (`gemini`, `openai`, `openrouter`) and parse JSON.
 
     Loaded lazily only by LLM stages (`judge.py`, `planner.py`); `hunter.py` never calls this.
     """
-    import requests
-
     load_env()
     selected_provider = (provider or os.getenv("LLM_PROVIDER", "gemini")).strip().lower()
     api_key = require_env("LLM_API_KEY")
@@ -258,8 +323,10 @@ def call_llm_json(
             f"https://generativelanguage.googleapis.com/v1beta/models/"
             f"{selected_model}:generateContent"
         )
-        resp = requests.post(
+        resp = _post_with_retry(
             endpoint,
+            timeout=timeout,
+            max_attempts=max_attempts,
             params={"key": api_key},
             json={
                 "system_instruction": {"parts": [{"text": system_prompt}]},
@@ -269,9 +336,7 @@ def call_llm_json(
                     "responseMimeType": "application/json",
                 },
             },
-            timeout=timeout,
         )
-        resp.raise_for_status()
         data = resp.json()
         raw_text = data["candidates"][0]["content"]["parts"][0]["text"]
         return _extract_json_object(raw_text)
@@ -293,8 +358,10 @@ def call_llm_json(
                 "Authorization": f"Bearer {api_key}",
                 "Content-Type": "application/json",
             }
-        resp = requests.post(
+        resp = _post_with_retry(
             endpoint,
+            timeout=timeout,
+            max_attempts=max_attempts,
             headers=headers,
             json={
                 "model": selected_model,
@@ -305,9 +372,7 @@ def call_llm_json(
                     {"role": "user", "content": user_prompt},
                 ],
             },
-            timeout=timeout,
         )
-        resp.raise_for_status()
         data = resp.json()
         raw_text = data["choices"][0]["message"]["content"]
         return _extract_json_object(raw_text)
